@@ -1,0 +1,47 @@
+# Nunca subir: segredos, banco, modelos, dados pessoais
+.env
+*.env
+.env.*
+!/.env.example
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+modelos/
+*.bin
+*.onnx
+*.onnx.json
+chaves/
+*.key
+*.pem
+
+# Python / build
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+*.spec.bak
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Áudio/biometria local e artefatos de empacotamento
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.npy
+*.npz
+*.spec
+*.zip
+checksums.sha256
+*.pfx
+*.p12
