@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sexta-feira"
+version = "0.15.0"
+description = "Assistente pessoal desktop em Python — alma, voz local e acesso total com autorização"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "PySide6>=6.6,<7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyinstaller>=6"]
+
+[project.scripts]
+sexta-feira = "sexta_feira.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"sexta_feira.migracoes" = ["*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
