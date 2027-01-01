@@ -19,7 +19,7 @@ def banco(tmp_path):
 def test_migracoes_e_padroes(tmp_path):
     db = banco(tmp_path)
     versoes = [r[0] for r in db.conn.execute("SELECT version FROM schema_migrations")]
-    assert versoes == list(range(1, 11))
+    assert versoes == list(range(1, 12))
     assert db.config("acesso_total") == "0"          # nasce desligado
     assert db.config("router_mode") == "auto"        # ela decide
     assert db.config("voice_speaker_only_enabled") == "0"
@@ -141,3 +141,104 @@ def test_json_reserva_estrito():
         '```json\n{"ferramenta": "hora_atual", "argumentos": {}}\n```')
     assert chamada.nome == "hora_atual"
     assert _chamada_json_reserva("vou chamar hora_atual agora") is None
+
+
+# -- v0.16.0: saudação, resumo do dia e cartões -----------------------------
+from datetime import datetime, timedelta
+
+from sexta_feira import resumo as R
+
+
+def test_saudacao_por_faixa_de_horario():
+    assert R.saudacao(datetime(2027, 1, 1, 8, 0), "Gustavo") == "Bom dia, Gustavo."
+    assert R.saudacao(datetime(2027, 1, 1, 5, 0), "Gustavo") == "Bom dia, Gustavo."
+    assert R.saudacao(datetime(2027, 1, 1, 12, 0), "Gustavo") == "Boa tarde, Gustavo."
+    assert R.saudacao(datetime(2027, 1, 1, 17, 59), "Gustavo") == "Boa tarde, Gustavo."
+    assert R.saudacao(datetime(2027, 1, 1, 18, 0), "Gustavo") == "Boa noite, Gustavo."
+    assert R.saudacao(datetime(2027, 1, 1, 23, 30), "Gustavo") == "Boa noite, Gustavo."
+    assert R.saudacao(datetime(2027, 1, 1, 3, 0), "Gustavo") == "Boa noite, Gustavo."
+    assert R.saudacao(datetime(2027, 1, 1, 8, 0), "") == "Bom dia."
+
+
+def test_resumo_sem_fontes_e_honesto(tmp_path):
+    db = banco(tmp_path)
+    assert db.config_bool("daily_summary_enabled", padrao=True) is True
+    assert db.config("news_feed_url") == ""
+    agora = datetime(2027, 1, 1, 8, 0)
+    # Buscadores que explodem se forem chamados: sem fonte configurada,
+    # nenhuma rede é tocada.
+    def proibido(*_a, **_k):
+        raise AssertionError("rede chamada sem fonte configurada")
+    cartoes = R.montar_cartoes(db, agora, proibido, proibido)
+    por_titulo = {c.titulo: c for c in cartoes}
+    assert por_titulo["🌤️ Clima"].ligado is False
+    assert "Não ligado" in por_titulo["🌤️ Clima"].linhas[0]
+    assert por_titulo["📰 Manchetes"].ligado is False
+    assert por_titulo["💹 Mercado"].ligado is False
+    assert "não invento" in por_titulo["💹 Mercado"].linhas[0]
+    frases = R.frases_narradas(db, cartoes, agora)
+    assert frases[0] == "Bom dia."          # sem nome configurado ainda
+    assert all("clima" not in f.lower() for f in frases)
+    assert all("manchete" not in f.lower() for f in frases)
+
+
+def test_resumo_com_dados_locais(tmp_path):
+    db = banco(tmp_path)
+    db.definir_config("user_display_name", "Gustavo")
+    agora = datetime(2027, 1, 1, 20, 0)
+    with db.conn:
+        db.conn.execute(
+            "INSERT INTO tasks (title, due_at) VALUES (?, ?)",
+            ("estudar anatomia", "2027-01-01 21:00"))
+        db.conn.execute(
+            "INSERT INTO tasks (title, due_at) VALUES (?, ?)",
+            ("revisar ficha antiga", "2026-12-30 10:00"))
+        db.conn.execute(
+            "INSERT INTO tasks (title, due_at) VALUES (?, ?)",
+            ("tarefa de amanhã", "2027-01-02 09:00"))
+        db.conn.execute(
+            "INSERT INTO tasks (title, due_at, done) VALUES (?, ?, 1)",
+            ("já feita", "2027-01-01 07:00"))
+        db.conn.execute(
+            "INSERT INTO reminders (title, remind_at) VALUES (?, ?)",
+            ("tomar água", "2027-01-01 21:30"))
+    cartao = R.cartao_agenda(db, agora)
+    texto = "\n".join(cartao.linhas)
+    assert "estudar anatomia (hoje)" in texto
+    assert "revisar ficha antiga (atrasada)" in texto
+    assert "tarefa de amanhã" not in texto
+    assert "já feita" not in texto
+    assert "tomar água" in texto and "hoje às 21:30" in texto
+    frases = R.frases_narradas(db, [cartao], agora)
+    assert frases[0] == "Boa noite, Gustavo."
+    assert "2 tarefas para hoje" in frases[1]
+    assert "tomar água" in frases[1]
+
+
+def test_clima_e_manchetes_so_com_fonte_configurada(tmp_path):
+    db = banco(tmp_path)
+    db.definir_config("weather_enabled", "1")
+    db.definir_config("weather_latitude", "-3.1190")
+    db.definir_config("weather_longitude", "-60.0217")
+    db.definir_config("weather_label", "Manaus")
+    falso_clima = lambda lat, lon: {
+        "current": {"temperature_2m": 31.4, "weather_code": 2},
+        "daily": {"temperature_2m_max": [34.2], "temperature_2m_min": [24.6]},
+    }
+    cartao = R.cartao_clima(db, falso_clima)
+    assert cartao.ligado and "31°C agora em Manaus" in cartao.linhas[0]
+    assert "parcialmente nublado" in cartao.narrar
+    db.definir_config("news_feed_url", "https://exemplo.invalid/feed")
+    cartao = R.cartao_manchetes(db, lambda url: ["Manchete um", "Manchete dois"])
+    assert cartao.ligado and "Manchete um" in cartao.narrar
+    # Fonte configurada mas fora do ar: erro honesto, sem inventar.
+    def fora_do_ar(*_a):
+        raise OSError("sem rede")
+    assert "Não consegui" in R.cartao_clima(db, fora_do_ar).linhas[0]
+    assert "Não consegui" in R.cartao_manchetes(db, fora_do_ar).linhas[0]
+
+
+def test_pedido_de_parar_resumo():
+    assert R.eh_pedido_de_parar("para o resumo")
+    assert R.eh_pedido_de_parar("Sexta-Feira, para de falar")
+    assert not R.eh_pedido_de_parar("resume meu dia")
