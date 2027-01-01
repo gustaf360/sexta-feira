@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QHBoxLayout,
                                QMenu, QMessageBox, QPushButton, QSystemTrayIcon,
                                QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
-from . import __version__, locutor, voz as V
+from . import __version__, locutor, resumo as R, voz as V
 from .agente import Agente
 from .alma import Alma
 from .audio import Captura, Reproducao
@@ -139,12 +139,18 @@ class Janela(QMainWindow):
         self.captura = Captura(self)
         self.reproducao = Reproducao(self)
         self.ocupada = False
+        self._narrando = False
+        self._fila_narracao: list[str] = []
+        self._cartoes: list[R.Cartao] = []
+        self._cartao_atual = 0
         self._trabalhadores: list[Trabalhador] = []
         self.agente = Agente(self.db, self._confirmar)
         self._montar()
         self._bandeja()
         if not self.db.config_bool("onboarding_completed"):
             QTimer.singleShot(600, self._iniciar_onboarding)
+        else:
+            QTimer.singleShot(600, lambda: self._saudar_e_resumir("abrir"))
         self._timer_wake = QTimer(self)
         self._timer_wake.timeout.connect(self._ciclo_wake)
         self._timer_wake.start(1500)
@@ -192,6 +198,7 @@ class Janela(QMainWindow):
         self.aviso.setWordWrap(True)
         self.aviso.setStyleSheet("color: #fca5a5;")
         layout.addWidget(self.aviso)
+        layout.addLayout(self._montar_cartoes())
 
         botoes = QHBoxLayout()
         self.botao_falar = QPushButton("🎤 Falar (Ctrl+Espaço)")
@@ -214,6 +221,10 @@ class Janela(QMainWindow):
 
         QShortcut(QKeySequence("Ctrl+Space"), self, self._falar_agora)
         QShortcut(QKeySequence("Ctrl+Shift+P"), self, self._alternar_gaveta)
+        QShortcut(QKeySequence("Alt+Left"), self,
+                  lambda: self._deslizar_cartao(-1))
+        QShortcut(QKeySequence("Alt+Right"), self,
+                  lambda: self._deslizar_cartao(1))
         QShortcut(QKeySequence("Escape"), self,
                   lambda: self.gaveta.setVisible(False))
         self.captura.nivel.connect(self.alma.definir_nivel)
@@ -223,6 +234,137 @@ class Janela(QMainWindow):
         self._timer_relogio.start(1000)
         self._atualizar_relogio()
         self._atualizar_indicador()
+
+
+    # -- cartões deslizantes, saudação e resumo do dia (v0.16.0) -------------
+    def _montar_cartoes(self) -> QHBoxLayout:
+        faixa = QHBoxLayout()
+        anterior = QPushButton("‹")
+        anterior.setToolTip("Cartão anterior (Alt+←)")
+        anterior.clicked.connect(lambda: self._deslizar_cartao(-1))
+        faixa.addWidget(anterior)
+        caixa = QVBoxLayout()
+        self.cartao_titulo = QLabel("")
+        self.cartao_titulo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.cartao_titulo.setStyleSheet("font-weight: bold; color: #7dd3fc;")
+        caixa.addWidget(self.cartao_titulo)
+        self.cartao_texto = QLabel("")
+        self.cartao_texto.setWordWrap(True)
+        self.cartao_texto.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.cartao_texto.setMinimumHeight(44)
+        caixa.addWidget(self.cartao_texto)
+        self.cartao_pontos = QLabel("")
+        self.cartao_pontos.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        caixa.addWidget(self.cartao_pontos)
+        faixa.addLayout(caixa, stretch=1)
+        proximo = QPushButton("›")
+        proximo.setToolTip("Próximo cartão (Alt+→)")
+        proximo.clicked.connect(lambda: self._deslizar_cartao(1))
+        faixa.addWidget(proximo)
+        self.botao_parar_resumo = QPushButton("⏹ Parar resumo")
+        self.botao_parar_resumo.setVisible(False)
+        self.botao_parar_resumo.clicked.connect(self._parar_narracao)
+        faixa.addWidget(self.botao_parar_resumo)
+        return faixa
+
+    def _mostrar_cartao(self):
+        if not self._cartoes:
+            self.cartao_titulo.setText("")
+            self.cartao_texto.setText("")
+            self.cartao_pontos.setText("")
+            return
+        self._cartao_atual %= len(self._cartoes)
+        cartao = self._cartoes[self._cartao_atual]
+        self.cartao_titulo.setText(cartao.titulo)
+        self.cartao_texto.setText("\n".join(cartao.linhas))
+        self.cartao_pontos.setText(" ".join(
+            "●" if i == self._cartao_atual else "○"
+            for i in range(len(self._cartoes))))
+
+    def _deslizar_cartao(self, passo: int):
+        if self._cartoes:
+            self._cartao_atual = (self._cartao_atual + passo) % len(self._cartoes)
+            self._mostrar_cartao()
+
+    def _atualizar_cartoes(self, narrar: bool = False):
+        """Cartões locais na hora; clima/manchetes (se configurados) chegam
+        por trabalhador, sem travar a tela nem buscar nada não autorizado."""
+        from datetime import datetime
+        agora = datetime.now()
+        locais = [R.cartao_agenda(self.db, agora), R.cartao_mercado()]
+        self._cartoes = [locais[0],
+                         R.Cartao("🌤️ Clima", ["Buscando…"] if
+                                  self.db.config_bool("weather_enabled")
+                                  else ["Não ligado. Ligue na gaveta Config e "
+                                        "digite as coordenadas da sua cidade."],
+                                  ligado=self.db.config_bool("weather_enabled")),
+                         R.Cartao("📰 Manchetes", ["Buscando…"] if
+                                  self.db.config("news_feed_url").strip()
+                                  else ["Não ligado. Configure um feed de "
+                                        "notícias na gaveta Config."],
+                                  ligado=bool(self.db.config("news_feed_url").strip())),
+                         locais[1]]
+        self._mostrar_cartao()
+
+        def montar():
+            return R.montar_cartoes(self.db, agora)
+
+        def pronto(cartoes):
+            self._cartoes = cartoes
+            self._mostrar_cartao()
+            if narrar:
+                self._narrar(R.frases_narradas(self.db, cartoes, agora))
+
+        self._rodar(montar, pronto,
+                    lambda e: self._mostrar_aviso(f"Resumo falhou: {e}"))
+
+    def _saudar_e_resumir(self, origem: str):
+        """Ao abrir e ao acordar pelo nome: saudação por horário visível e
+        falada; resumo narrado só se ligado (padrão: só dados locais)."""
+        from datetime import datetime
+        saudacao = R.saudacao(datetime.now(),
+                              self.db.config("user_display_name"))
+        self.ultima_fala.setText(f"Sexta-Feira: {saudacao}")
+        self.historico.append(f"Sexta-Feira: {saudacao}")
+        if self.db.config_bool("daily_summary_enabled", padrao=True):
+            self._atualizar_cartoes(narrar=True)
+        else:
+            self._atualizar_cartoes(narrar=False)
+            self.falar(saudacao)
+
+    def _narrar(self, frases: list[str]):
+        if not self.db.config_bool("voice_tts_enabled") or not self.voz.fala:
+            # Sem voz: o resumo inteiro fica visível de uma vez na alma.
+            self.ultima_fala.setText("Sexta-Feira: " + " ".join(frases))
+            for frase in frases:
+                self.historico.append(f"Sexta-Feira: {frase}")
+            return
+        self._fila_narracao = list(frases)
+        self._narrando = True
+        self.botao_parar_resumo.setVisible(True)
+        self._proxima_frase()
+
+    def _proxima_frase(self):
+        if not self._narrando or not self._fila_narracao:
+            self._encerrar_narracao()
+            return
+        frase = self._fila_narracao.pop(0)
+        self.ultima_fala.setText(f"Sexta-Feira: {frase}")
+        self.historico.append(f"Sexta-Feira: {frase}")
+        self.falar(frase, depois=self._proxima_frase)
+
+    def _encerrar_narracao(self):
+        self._narrando = False
+        self._fila_narracao = []
+        self.botao_parar_resumo.setVisible(False)
+        if not self.ocupada:
+            self._estado("ociosa", "pronta")
+
+    def _parar_narracao(self):
+        if self._narrando:
+            self.reproducao.parar()
+            self._encerrar_narracao()
+            self._mostrar_aviso("Resumo interrompido.")
 
     def _montar_gaveta(self) -> QTabWidget:
         abas = QTabWidget()
@@ -285,6 +427,38 @@ class Janela(QMainWindow):
         self.chk_autostart.toggled.connect(
             lambda v: self._mostrar_aviso(definir_autostart(v)))
         lg.addWidget(self.chk_autostart)
+        self.chk_resumo = QCheckBox("Resumo do dia ao abrir e ao acordar")
+        self.chk_resumo.setChecked(
+            self.db.config_bool("daily_summary_enabled", padrao=True))
+        self.chk_resumo.toggled.connect(
+            lambda v: self.db.definir_config(
+                "daily_summary_enabled", "1" if v else "0"))
+        lg.addWidget(self.chk_resumo)
+        ouvir_resumo = QPushButton("Ouvir o resumo do dia agora")
+        ouvir_resumo.clicked.connect(lambda: self._saudar_e_resumir("manual"))
+        lg.addWidget(ouvir_resumo)
+        self.chk_clima = QCheckBox("Clima no resumo (Open-Meteo, sem chave)")
+        self.chk_clima.setChecked(self.db.config_bool("weather_enabled"))
+        self.chk_clima.toggled.connect(
+            lambda v: self.db.definir_config(
+                "weather_enabled", "1" if v else "0"))
+        lg.addWidget(self.chk_clima)
+        self.campo_cidade = QLineEdit(self.db.config("weather_label"))
+        self.campo_cidade.setPlaceholderText("Cidade do clima (ex.: Manaus)")
+        lg.addWidget(self.campo_cidade)
+        self.campo_lat = QLineEdit(self.db.config("weather_latitude"))
+        self.campo_lat.setPlaceholderText("Latitude (ex.: -3.1190)")
+        lg.addWidget(self.campo_lat)
+        self.campo_lon = QLineEdit(self.db.config("weather_longitude"))
+        self.campo_lon.setPlaceholderText("Longitude (ex.: -60.0217)")
+        lg.addWidget(self.campo_lon)
+        self.campo_feed = QLineEdit(self.db.config("news_feed_url"))
+        self.campo_feed.setPlaceholderText(
+            "Feed de manchetes RSS/Atom (vazio = desligado)")
+        lg.addWidget(self.campo_feed)
+        salvar_fontes = QPushButton("Salvar clima e manchetes")
+        salvar_fontes.clicked.connect(self._salvar_fontes_resumo)
+        lg.addWidget(salvar_fontes)
         refazer = QPushButton("Refazer configuração por voz")
         refazer.clicked.connect(self._iniciar_onboarding)
         lg.addWidget(refazer)
@@ -293,6 +467,15 @@ class Janela(QMainWindow):
         lg.addStretch()
         abas.addTab(config_w, "Config")
         return abas
+
+    def _salvar_fontes_resumo(self):
+        self.db.definir_config("weather_label", self.campo_cidade.text().strip())
+        self.db.definir_config("weather_latitude", self.campo_lat.text().strip())
+        self.db.definir_config("weather_longitude", self.campo_lon.text().strip())
+        self.db.definir_config("news_feed_url", self.campo_feed.text().strip())
+        self._mostrar_aviso("Fontes do resumo salvas. Nada é buscado sem "
+                            "você ter ligado/configurado.")
+        self._atualizar_cartoes()
 
     def _bandeja(self):
         if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -368,6 +551,10 @@ class Janela(QMainWindow):
         self._turno(texto)
 
     def _turno(self, texto: str):
+        if self._narrando and R.eh_pedido_de_parar(texto):
+            self._parar_narracao()
+            self.ultima_fala.setText("Sexta-Feira: Parei o resumo.")
+            return
         self.ocupada = True
         self.aviso.setText("")
         self.ultima_fala.setText(f"Você: {texto}")
@@ -377,6 +564,10 @@ class Janela(QMainWindow):
 
     def _resposta_pronta(self, resultado):
         self.ocupada = False
+        self._narrando = False
+        self._fila_narracao: list[str] = []
+        self._cartoes: list[R.Cartao] = []
+        self._cartao_atual = 0
         for acao in resultado.acoes:
             self.historico.append(acao)
         if resultado.erro:
@@ -514,7 +705,9 @@ class Janela(QMainWindow):
                 self._turno(comando)
             else:
                 self._estado("ouvindo", "pode falar")
-                self.falar("Pois não?", depois=self._falar_agora)
+                self._saudar_e_resumir("acordar")
+                if not self._narrando:
+                    self.falar("Pois não?", depois=self._falar_agora)
 
         self._rodar(analisar, decidir, lambda _e: None)
 
