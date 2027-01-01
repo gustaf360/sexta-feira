@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.16.0-python — 01/01/2027
+
+Saudação, resumo do dia e cartões — conceitos aproveitados da auditoria
+do Kobi (assistente comercial estilo JARVIS), no desenho dela: custo
+zero e nenhuma fonte inventada. Câmera/rosto, voz de personagem e
+conectar contas sem autorização ficaram de fora, recusados.
+
+- **Saudação por horário** com o nome configurado, ao abrir e ao
+  acordar pelo nome — visível na alma e falada se a voz estiver ligada.
+- **Resumo do dia narrado** em sequência pelo Piper, com botão
+  "Parar resumo" e comando falado/digitado ("para o resumo").
+  Liga/desliga na gaveta Config; nasce ligado só com dados locais.
+- **Cartões deslizantes** na alma (‹ › ou Alt+←/→): agenda de hoje
+  (tarefas e lembretes do banco local), clima, manchetes e mercado.
+- Clima via Open-Meteo (sem chave), só se ligado e com coordenadas
+  digitadas pelo usuário — sem geolocalização silenciosa. Manchetes
+  só com feed RSS/Atom configurado por ele. Mercado nasce "não
+  ligado": sem fonte pública sem chave no padrão do código, ela não
+  inventa cotação. Cartão sem fonte diz honestamente que não está
+  ligado e não entra na narração.
+- Migração 0011 (`daily_summary_enabled`, `news_feed_url`); campos de
+  clima/manchetes na gaveta Config.
+- 18/18 testes verdes (5 novos: saudação por faixa, resumo sem fontes
+  sem tocar a rede, resumo com dados locais, clima/manchetes com fonte
+  falsa e fora do ar, comando de parar). Foto real da alma com cartões
+  em 1366×768 conferida. Narração falada e acordar pelo nome seguem
+  dependendo da prova no Windows do dono.
+
 ## 0.15.0-python — 30/12/2026
 
 A Sexta-Feira vira Python e passa a viver no Windows.
