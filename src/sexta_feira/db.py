@@ -124,6 +124,26 @@ class Banco:
                 "UPDATE tasks SET done=?, completed_at=CASE WHEN ? THEN datetime('now') END "
                 "WHERE id=?", (1 if feito else 0, 1 if feito else 0, tarefa_id))
 
+    def tarefas_do_dia(self, agora) -> list[dict]:
+        """Tarefas abertas vencendo hoje ou atrasadas (resumo do dia).
+        Sem data de vencimento não entra: o resumo não inventa prazo."""
+        hoje = agora.date().isoformat()
+        rows = self.conn.execute(
+            "SELECT id, title, due_at FROM tasks WHERE done=0 "
+            "AND due_at IS NOT NULL AND date(due_at) <= date(?) "
+            "ORDER BY date(due_at), id LIMIT 20", (hoje,)).fetchall()
+        return [{**dict(r), "atrasada": str(r["due_at"])[:10] < hoje}
+                for r in rows]
+
+    def proximos_lembretes(self, agora, limite: int = 5) -> list[dict]:
+        """Lembretes de agora em diante, em ordem (resumo do dia)."""
+        rows = self.conn.execute(
+            "SELECT id, title, remind_at FROM reminders "
+            "WHERE datetime(remind_at) >= datetime(?) "
+            "ORDER BY datetime(remind_at), id LIMIT ?",
+            (agora.isoformat(sep=" ", timespec="seconds"), limite)).fetchall()
+        return [dict(r) for r in rows]
+
     def notas(self) -> list[dict]:
         return [dict(r) for r in self.conn.execute(
             "SELECT id, title, body FROM notes ORDER BY updated_at DESC LIMIT 100")]
