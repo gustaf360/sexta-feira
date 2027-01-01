@@ -10,7 +10,7 @@ ouve só a sua voz e executa o que você autorizar.**
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![PySide6](https://img.shields.io/badge/PySide6-Qt-41CD52?logo=qt&logoColor=white)
 ![Windows](https://img.shields.io/badge/Windows-11-0078D6?logo=windows&logoColor=white)
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.15.0--python-0ea5e9)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.16.0--python-0ea5e9)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-green)
 
 </div>
@@ -39,6 +39,12 @@ autorização). Tudo o resto fica escondido numa gaveta.
   **acesso total** ligado por você, comandos e arquivos. Antes de
   qualquer ação sensível, ela anuncia exatamente o que vai fazer e só
   executa com a sua autorização — na sua voz reconhecida ou na tela.
+- 🌅 **Ela acorda saudando e resumindo o dia** — "Boa tarde, Gustavo"
+  com tarefas e lembretes narrados em sequência (botão e comando para
+  parar) e cartões deslizantes na alma: agenda, clima, manchetes e
+  mercado. Clima (Open-Meteo, sem chave) e manchetes (feed RSS) só
+  entram se você configurar; sem fonte, o cartão diz que não está
+  ligado — ela não inventa dado.
 - 💾 **Memória transparente** — tudo fica num SQLite local seu,
   consultável, editável e excluível. Nenhuma memória nasce em silêncio.
 
@@ -94,9 +100,10 @@ src/sexta_feira/
 ├── voz.py           whisper.cpp + Piper, wake word, autorização falada
 ├── locutor.py       reconhecimento da sua voz (embeddings, sem gravação)
 ├── onboarding.py    primeira conversa de configuração
+├── resumo.py        saudação, resumo do dia e cartões deslizantes
 ├── audio.py         microfone e alto-falante (QtMultimedia)
 ├── db.py            SQLite local com migrações e backup
-└── migracoes/       esquema 0001–0010, reaproveitado da versão Rust
+└── migracoes/       esquema 0001–0011, reaproveitado da versão Rust
 ```
 
 A única dependência Python é o **PySide6**. Todo o resto é biblioteca padrão
@@ -124,6 +131,7 @@ do Python — inclusive os adaptadores de IA e o reconhecimento de voz.
 | Capacidade | Estado |
 |---|---|
 | Alma, gaveta, conversa, memória, tarefas | ✅ construído e testado |
+| Saudação, resumo do dia narrado e cartões | ✅ construído e testado; narração falada prova no Windows |
 | Cérebro local (Ollama) + nuvem | ✅ construído; provado na versão anterior |
 | Ferramentas com níveis e autorização | ✅ construído e testado |
 | Voz: ouvir (whisper) e falar (Piper) | 🔶 construído; prova é no seu Windows |
@@ -131,7 +139,7 @@ do Python — inclusive os adaptadores de IA e o reconhecimento de voz.
 | Programa `.exe` pela Release | 🔶 primeira compilação no GitHub Actions |
 | Ler a tela, controlar apps, mídia, modo aula | 🗺️ roteiro, depois da voz provada |
 
-Esta é a **v0.15.0-python**: a Sexta-Feira nasceu em Rust/Tauri
+Esta é a **v0.16.0-python**: a Sexta-Feira nasceu em Rust/Tauri
 (v0.14.2) e foi transformada para Python por decisão do autor, para
 viver no Windows dele. A versão Rust fica arquivada como referência.
 
